@@ -670,28 +670,46 @@ public class TdlibFilesManager implements GlobalConnectionListener {
   // Video start preloading
 
   public static final int PRIORITY_VIDEO_START_PRELOAD = 1;
-  private static final long VIDEO_START_PRELOAD_SIZE = ByteUnit.MB.toBytes(1);
+  public static final long VIDEO_START_PRELOAD_SIZE = ByteUnit.MB.toBytes(1);
+  public static final long VIDEO_CONNECTION_WARMUP_SIZE = ByteUnit.KIB.toBytes(256);
   private final HashSet<Integer> preloadedVideoStarts = new HashSet<>();
+  private final HashSet<Long> warmedUpChats = new HashSet<>();
 
   /**
-   * Downloads the first part of a video shown in a chat (Wi-Fi only, lowest priority),
-   * so that playback starts almost instantly when the user opens it.
+   * Downloads the first part of a video shown in a chat (lowest priority), so that playback starts
+   * almost instantly when the user opens it. As a side effect this establishes the connection to the
+   * data center (or CDN) storing the chat's videos, which can take tens of seconds over slow proxies.
+   *
+   * On Wi-Fi every visible video is preloaded. On other networks only the first video of each chat
+   * gets a small warm-up request (once per app session), unless Data Saver is on.
    */
-  public void preloadVideoStart (@Nullable TdApi.File file) {
+  public void preloadVideoStart (@Nullable TdApi.File file, long size, long chatId) {
     if (file == null || file.id <= 0 || Config.DEBUG_DISABLE_DOWNLOAD) {
       return;
     }
-    if (Settings.instance().getNewSetting(Settings.SETTING_FLAG_NO_VIDEO_START_PRELOAD) || !tdlib.context().watchDog().isWifi()) {
+    if (Settings.instance().getNewSetting(Settings.SETTING_FLAG_NO_VIDEO_START_PRELOAD)) {
       return;
+    }
+    final boolean isWifi = tdlib.context().watchDog().isWifi();
+    if (!isWifi) {
+      if (isDataSaverActive() || chatId == 0) {
+        return;
+      }
+      size = Math.min(size, VIDEO_CONNECTION_WARMUP_SIZE);
     }
     if (!file.local.canBeDownloaded || file.local.isDownloadingActive || file.local.isDownloadingCompleted || file.local.downloadedPrefixSize > 0) {
       return;
     }
     synchronized (this) {
-      if (pendingOperations.indexOfKey(file.id) >= 0 || manuallyCancelledFiles.contains(file.id) || !preloadedVideoStarts.add(file.id)) {
+      if (pendingOperations.indexOfKey(file.id) >= 0 || manuallyCancelledFiles.contains(file.id) || preloadedVideoStarts.contains(file.id)) {
         return;
       }
+      if (!isWifi && !warmedUpChats.add(chatId)) {
+        return;
+      }
+      preloadedVideoStarts.add(file.id);
     }
+    final long preloadSize = size;
     final int fileId = file.id;
     final TdApi.File trackedFile = Td.copyOf(file);
     final AtomicBoolean released = new AtomicBoolean();
@@ -699,7 +717,7 @@ public class TdlibFilesManager implements GlobalConnectionListener {
     listenerRef[0] = update -> {
       TdApi.File updatedFile = update.file;
       boolean done = updatedFile.local.isDownloadingCompleted ||
-        (updatedFile.local.downloadOffset == 0 && updatedFile.local.downloadedPrefixSize >= VIDEO_START_PRELOAD_SIZE) ||
+        (updatedFile.local.downloadOffset == 0 && updatedFile.local.downloadedPrefixSize >= preloadSize) ||
         !updatedFile.local.canBeDownloaded;
       if (done && !released.getAndSet(true)) {
         UI.post(() -> {
@@ -710,7 +728,7 @@ public class TdlibFilesManager implements GlobalConnectionListener {
       }
     };
     tdlib.listeners().addFileListener(fileId, listenerRef[0]);
-    addCloudReference(trackedFile, PRIORITY_VIDEO_START_PRELOAD, 0, VIDEO_START_PRELOAD_SIZE, listenerRef[0], false);
+    addCloudReference(trackedFile, PRIORITY_VIDEO_START_PRELOAD, 0, preloadSize, listenerRef[0], false);
   }
 
   // Automatic media download

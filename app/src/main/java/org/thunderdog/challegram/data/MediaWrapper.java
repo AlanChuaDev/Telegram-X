@@ -972,27 +972,45 @@ public class MediaWrapper implements FileProgressComponent.SimpleListener, FileP
   private boolean videoStartPreloadRequested;
 
   /**
-   * Whether the player will use the streaming-optimized (HLS) version of this video instead of the
-   * original file. Preloading the original file is useless then.
+   * Smallest streaming-optimized (HLS) version of this video, which the player uses instead of the
+   * original file. Returns null if there is none.
    */
-  private boolean hasStreamingVersion () {
+  @Nullable
+  private TdApi.AlternativeVideo findSmallestStreamingVersion () {
     if (!Config.HLS_VIDEO_ENABLED || Settings.instance().getNewSetting(Settings.SETTING_FLAG_FORCE_DISABLE_HLS_VIDEO) || source == null) {
-      return false;
+      return null;
     }
     TdApi.Message message = source.getMessage(sourceMessageId);
-    if (message != null && message.content.getConstructor() == TdApi.MessageVideo.CONSTRUCTOR) {
-      TdApi.AlternativeVideo[] alternativeVideos = ((TdApi.MessageVideo) message.content).alternativeVideos;
-      return alternativeVideos != null && alternativeVideos.length > 0;
+    if (message == null || message.content.getConstructor() != TdApi.MessageVideo.CONSTRUCTOR) {
+      return null;
     }
-    return false;
+    TdApi.AlternativeVideo[] alternativeVideos = ((TdApi.MessageVideo) message.content).alternativeVideos;
+    TdApi.AlternativeVideo smallest = null;
+    if (alternativeVideos != null) {
+      for (TdApi.AlternativeVideo alternativeVideo : alternativeVideos) {
+        if (alternativeVideo.video == null) continue;
+        long size = Math.max(alternativeVideo.video.size, alternativeVideo.video.expectedSize);
+        long smallestSize = smallest != null ? Math.max(smallest.video.size, smallest.video.expectedSize) : Long.MAX_VALUE;
+        if (size < smallestSize) {
+          smallest = alternativeVideo;
+        }
+      }
+    }
+    return smallest;
   }
 
   public <T extends View & DrawableProvider> void draw (T view, Canvas c, int startX, int startY, Receiver preview, Receiver receiver, float alpha) {
     if (!videoStartPreloadRequested && video != null && targetFile != null) {
       // Video became visible in chat: preload its beginning so it opens instantly
       videoStartPreloadRequested = true;
-      if (Config.VIDEO_CLOUD_PLAYBACK_AVAILABLE && isSafeToStream(source) && !hasStreamingVersion()) {
-        tdlib.files().preloadVideoStart(targetFile);
+      if (Config.VIDEO_CLOUD_PLAYBACK_AVAILABLE && isSafeToStream(source)) {
+        TdApi.AlternativeVideo streamingVersion = findSmallestStreamingVersion();
+        if (streamingVersion != null) {
+          // Player will use the HLS version: preload a little of it, which also connects to its server
+          tdlib.files().preloadVideoStart(streamingVersion.video, TdlibFilesManager.VIDEO_CONNECTION_WARMUP_SIZE, source.getChatId());
+        } else {
+          tdlib.files().preloadVideoStart(targetFile, TdlibFilesManager.VIDEO_START_PRELOAD_SIZE, source.getChatId());
+        }
       }
     }
     final float selectionFactor = selectionAnimator != null && source != null ? source.getSelectionFactor(selectionAnimator) : 0f;

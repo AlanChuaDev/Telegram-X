@@ -73,7 +73,7 @@ final class VideoFramePreview {
       } else {
         // The file is still being downloaded: only a prefix of it from the very start is usable.
         long size = file.size > 0 ? file.size : file.expectedSize;
-        long prefix = file.local.downloadOffset == 0 ? file.local.downloadedPrefixSize : 0;
+        long prefix = file.local.downloadOffset <= 1 ? file.local.downloadOffset + file.local.downloadedPrefixSize : 0;
         if (size > 0 && prefix > 0) {
           long bytePosition = (long) ((double) positionMs / (double) durationMs * (double) size);
           available = bytePosition < (long) (prefix * 0.9);

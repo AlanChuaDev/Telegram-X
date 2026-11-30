@@ -216,7 +216,12 @@ public class TdlibFilesManager implements GlobalConnectionListener {
         }
         length = file.size - offset;
       }
-      return offset >= file.local.downloadOffset && offset + length <= file.local.downloadedPrefixSize;
+      long downloadOffset = file.local.downloadOffset;
+      long prefixEnd = downloadOffset + file.local.downloadedPrefixSize;
+      if (downloadOffset == 1 && file.local.downloadedPrefixSize > 0) {
+        downloadOffset = 0; // CDN bypass: first part (including byte 0) is downloaded
+      }
+      return offset >= downloadOffset && offset + length <= prefixEnd;
     }
 
     public boolean requiresDownloadRestart (TdApi.File file) {
@@ -578,7 +583,16 @@ public class TdlibFilesManager implements GlobalConnectionListener {
   private void performDownloadRequest (TdApi.File file, DownloadOperation operation) {
     if (operation.prepareNewRequest(file)) {
       if (!Config.DEBUG_DISABLE_DOWNLOAD) {
-        tdlib.send(downloadFile(file.id, operation.requestedPriority, operation.requestedOffset, operation.requestedLimit, false), fileHandler(file.id));
+        long offset = operation.requestedOffset;
+        long limit = operation.requestedLimit;
+        if ((offset == 0 || offset == OFFSET_UNSET) && !Settings.instance().getNewSetting(Settings.SETTING_FLAG_USE_TELEGRAM_CDN)) {
+          // TDLib only allows CDN redirects for downloads starting at offset 0. Files of big public channels
+          // are served from CDN servers, which in some networks take 30+ seconds to start delivering data.
+          // Starting at offset 1 makes TDLib download from the main data center instead; byte 0 belongs
+          // to the same first part, so it is downloaded anyway.
+          offset = 1;
+        }
+        tdlib.send(downloadFile(file.id, operation.requestedPriority, offset, limit, false), fileHandler(file.id));
       }
     }
   }
@@ -717,7 +731,7 @@ public class TdlibFilesManager implements GlobalConnectionListener {
     listenerRef[0] = update -> {
       TdApi.File updatedFile = update.file;
       boolean done = updatedFile.local.isDownloadingCompleted ||
-        (updatedFile.local.downloadOffset == 0 && updatedFile.local.downloadedPrefixSize >= preloadSize) ||
+        (updatedFile.local.downloadOffset <= 1 && updatedFile.local.downloadedPrefixSize >= preloadSize) ||
         !updatedFile.local.canBeDownloaded;
       if (done && !released.getAndSet(true)) {
         UI.post(() -> {

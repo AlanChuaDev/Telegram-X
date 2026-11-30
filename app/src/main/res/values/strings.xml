@@ -2625,6 +2625,7 @@
   <string name="DisableHlsVideo">Disable HLS video playback</string>
   <string name="PreloadVideoStart">Preload start of videos (less on mobile data)</string>
   <string name="ClearVideoCacheOnExit">Clear video cache on exit</string>
+  <string name="BypassTelegramCdn">Load videos of big channels without CDN</string>
   <string name="CompressAudio">Compress audio in videos</string>
   <string name="EditMarkdownHint2">Edit text in messages using shortcuts: `**`**bold**`**`, `__`__italic__`__`, `~~`~~strikethrough~~`~~`, ````monospace````, `||`||spoiler||`||`, `[`text`](`url`)`</string>
   <string name="MessageNotFound">Message not found</string>

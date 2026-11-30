@@ -295,12 +295,17 @@ public final class TdlibDataSource extends BaseDataSource {
     }
   }
 
+  private static long effectiveDownloadOffset (TdApi.File file) {
+    // Downloads started at offset 1 to bypass CDN also contain byte 0 (same first part)
+    return file.local.downloadOffset == 1 && file.local.downloadedPrefixSize > 0 ? 0 : file.local.downloadOffset;
+  }
+
   private long getAvailableSize (TdApi.File file, long offset, int length) {
     long available;
     if (file.local.isDownloadingCompleted) {
       available = file.local.downloadedSize - offset;
-    } else if (offset >= file.local.downloadOffset && offset < file.local.downloadOffset + file.local.downloadedPrefixSize) {
-      available = file.local.downloadedPrefixSize - (offset - file.local.downloadOffset);
+    } else if (offset >= effectiveDownloadOffset(file) && offset < file.local.downloadOffset + file.local.downloadedPrefixSize) {
+      available = file.local.downloadOffset + file.local.downloadedPrefixSize - offset;
     } else {
       TdApi.FileDownloadedPrefixSize downloadedPrefixSize = tdlib.clientExecuteT(new TdApi.GetFileDownloadedPrefixSize(file.id, offset), 1000L, false);
       if (downloadedPrefixSize != null) {

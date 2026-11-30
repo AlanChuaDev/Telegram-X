@@ -971,11 +971,27 @@ public class MediaWrapper implements FileProgressComponent.SimpleListener, FileP
 
   private boolean videoStartPreloadRequested;
 
+  /**
+   * Whether the player will use the streaming-optimized (HLS) version of this video instead of the
+   * original file. Preloading the original file is useless then.
+   */
+  private boolean hasStreamingVersion () {
+    if (!Config.HLS_VIDEO_ENABLED || Settings.instance().getNewSetting(Settings.SETTING_FLAG_FORCE_DISABLE_HLS_VIDEO) || source == null) {
+      return false;
+    }
+    TdApi.Message message = source.getMessage(sourceMessageId);
+    if (message != null && message.content.getConstructor() == TdApi.MessageVideo.CONSTRUCTOR) {
+      TdApi.AlternativeVideo[] alternativeVideos = ((TdApi.MessageVideo) message.content).alternativeVideos;
+      return alternativeVideos != null && alternativeVideos.length > 0;
+    }
+    return false;
+  }
+
   public <T extends View & DrawableProvider> void draw (T view, Canvas c, int startX, int startY, Receiver preview, Receiver receiver, float alpha) {
     if (!videoStartPreloadRequested && video != null && targetFile != null) {
       // Video became visible in chat: preload its beginning so it opens instantly
       videoStartPreloadRequested = true;
-      if (Config.VIDEO_CLOUD_PLAYBACK_AVAILABLE && isSafeToStream(source)) {
+      if (Config.VIDEO_CLOUD_PLAYBACK_AVAILABLE && isSafeToStream(source) && !hasStreamingVersion()) {
         tdlib.files().preloadVideoStart(targetFile);
       }
     }

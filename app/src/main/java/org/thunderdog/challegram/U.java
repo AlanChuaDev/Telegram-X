@@ -746,7 +746,15 @@ public class U {
     }
     ExoPlayer.Builder b = new ExoPlayer.Builder(context, renderersFactory, mediaSourceFactory)
       .setTrackSelector(new DefaultTrackSelector(context))
-      .setLoadControl(new DefaultLoadControl());
+      .setLoadControl(new DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+          DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+          DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+          1000, // start playback after 1s of buffered media (default: 2.5s)
+          2000  // resume after rebuffering with 2s buffered (default: 5s)
+        )
+        .setPrioritizeTimeOverSizeThresholds(true)
+        .build());
     if (analyticsCollector != null) {
       b.setAnalyticsCollector(analyticsCollector);
     }

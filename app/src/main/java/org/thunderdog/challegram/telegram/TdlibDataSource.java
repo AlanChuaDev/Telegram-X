@@ -193,6 +193,7 @@ public final class TdlibDataSource extends BaseDataSource {
   private final FileUpdateListener listener = this::processUpdate;
 
   private boolean referenceAcquired;
+  private long lastRequestedLimit = -1;
 
   public TdlibDataSource (int defaultAccountId, int defaultPriority, RequestModifier requestModifier) {
     super(true);
@@ -326,9 +327,11 @@ public final class TdlibDataSource extends BaseDataSource {
   private boolean acquireOrUpdateReference (TdApi.File file, long offset, long limit) {
     if (!referenceAcquired && file.local.canBeDownloaded) {
       referenceAcquired = true;
+      lastRequestedLimit = limit;
       tdlib.files().addCloudReference(file, priority, offset, limit, listener, false);
       return true;
     } else if (referenceAcquired) {
+      lastRequestedLimit = limit;
       tdlib.files().updateCloudReference(file, listener, priority, offset, limit);
       return true;
     }
@@ -343,6 +346,9 @@ public final class TdlibDataSource extends BaseDataSource {
 
   private static final long MIN_DOWNLOAD_CHUNK_LENGTH = ByteUnit.KIB.toBytes(64);
   private static final long BIG_DOWNLOAD_CHUNK_LENGTH = ByteUnit.MB.toBytes(5);
+  // Minimum read-ahead for streamed videos. Bigger windows allow TDLib to request
+  // several file parts in parallel instead of fetching tiny pieces one by one.
+  private static final long MIN_VIDEO_DOWNLOAD_CHUNK_LENGTH = ByteUnit.MB.toBytes(2);
 
   @Override
   public int read (@NonNull byte[] buffer, int bufferOffset, int readLength) throws IOException {
@@ -387,7 +393,8 @@ public final class TdlibDataSource extends BaseDataSource {
           } else {
             acquireOrUpdateReference(file, initialOffset, downloadLimit);
           }
-        } else if (!file.local.isDownloadingCompleted && !file.local.isDownloadingActive) {
+        } else if (!file.local.isDownloadingCompleted && (!file.local.isDownloadingActive || isLimitGrowing(downloadLimit))) {
+          // Extend the window while download is still active, so it never pauses between chunks
           acquireOrUpdateReference(file, initialOffset, downloadLimit);
         }
         long available = getAvailableSize(file, offset, readLength);
@@ -426,7 +433,17 @@ public final class TdlibDataSource extends BaseDataSource {
     }
   }
 
-  private static final long PRELOAD_SECONDS = 10;
+  private static final long PRELOAD_SECONDS = 30;
+
+  private boolean isLimitGrowing (long downloadLimit) {
+    if (lastRequestedLimit == -1) {
+      return true;
+    }
+    if (lastRequestedLimit == TdlibFilesManager.LIMIT_MAX) {
+      return false;
+    }
+    return downloadLimit == TdlibFilesManager.LIMIT_MAX || downloadLimit > lastRequestedLimit;
+  }
 
   private long calculateDownloadLimit (TdApi.File file, long offset, int readLength) {
     long downloadLimit;
@@ -439,6 +456,7 @@ public final class TdlibDataSource extends BaseDataSource {
       if (!BitwiseUtils.hasFlag(flags, Flag.DOWNLOAD_PRECISELY)) {
         long minDownloadChunk = MIN_DOWNLOAD_CHUNK_LENGTH;
         if (BitwiseUtils.hasFlag(flags, Flag.OPTIMIZE_CHUNKS)) {
+          minDownloadChunk = MIN_VIDEO_DOWNLOAD_CHUNK_LENGTH;
           if (file.size != 0 && file.size <= minDownloadChunk * 3) {
             return TdlibFilesManager.LIMIT_MAX;
           } else if (durationMs > 0) {
@@ -453,6 +471,8 @@ public final class TdlibDataSource extends BaseDataSource {
             }
             minDownloadChunk = Math.max(minDownloadChunk, bytesPerPeriod);
           }
+          // Always keep at least one full chunk ahead of the current read position
+          downloadLimit += minDownloadChunk;
         }
         long remaining = (initialOffset + downloadLimit) % minDownloadChunk;
         downloadLimit += minDownloadChunk - remaining;
@@ -505,6 +525,7 @@ public final class TdlibDataSource extends BaseDataSource {
         tdlib.files().removeCloudReference(file, listener);
         referenceAcquired = false;
       }
+      lastRequestedLimit = -1;
       tdlib.listeners().removeFileListener(file.id, listener);
       transferEnded();
     }

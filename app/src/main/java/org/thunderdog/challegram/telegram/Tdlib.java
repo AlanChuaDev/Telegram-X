@@ -861,6 +861,26 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     }
   }
 
+  /**
+   * Deletes cached videos, GIFs and round videos (including partially loaded streaming buffers),
+   * unless disabled in settings. Called when the app is closed and on the next start,
+   * because swiping the app away from recent apps kills it without any callback.
+   */
+  public void clearVideoCacheIfNeeded () {
+    if (Settings.instance().getNewSetting(Settings.SETTING_FLAG_KEEP_VIDEO_CACHE_ON_EXIT)) {
+      return;
+    }
+    client().send(new TdApi.OptimizeStorage(0, 0, 0, 0, new TdApi.FileType[] {
+      new TdApi.FileTypeVideo(),
+      new TdApi.FileTypeAnimation(),
+      new TdApi.FileTypeVideoNote()
+    }, null, null, false, 0), result -> {
+      if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
+        Log.e("Failed to clear video cache, accountId:%d, error:%s", accountId, TD.toErrorString(result));
+      }
+    });
+  }
+
   public void deleteAllFiles (@Nullable RunnableBool after) {
     Log.i("Clearing data... accountId:%d", accountId);
     long ms = SystemClock.uptimeMillis();
@@ -10830,6 +10850,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
   @TdlibThread
   private void runStartupChecks () {
+    clearVideoCacheIfNeeded();
     checkDeviceToken();
     animatedTgxEmoji.load(this);
     if (Settings.instance().getNewSetting(Settings.SETTING_FLAG_EXPLICIT_DICE) && !isDebugInstance()) {

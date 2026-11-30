@@ -969,7 +969,16 @@ public class MediaWrapper implements FileProgressComponent.SimpleListener, FileP
     return false;
   }
 
+  private boolean videoStartPreloadRequested;
+
   public <T extends View & DrawableProvider> void draw (T view, Canvas c, int startX, int startY, Receiver preview, Receiver receiver, float alpha) {
+    if (!videoStartPreloadRequested && video != null && targetFile != null) {
+      // Video became visible in chat: preload its beginning so it opens instantly
+      videoStartPreloadRequested = true;
+      if (Config.VIDEO_CLOUD_PLAYBACK_AVAILABLE && isSafeToStream(source)) {
+        tdlib.files().preloadVideoStart(targetFile);
+      }
+    }
     final float selectionFactor = selectionAnimator != null && source != null ? source.getSelectionFactor(selectionAnimator) : 0f;
     final boolean clipped = Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT && path != null && !(source != null && source.useFullWidth());
     final int saveCount;

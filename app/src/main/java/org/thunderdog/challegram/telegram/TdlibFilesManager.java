@@ -35,6 +35,7 @@ import org.thunderdog.challegram.config.Config;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.core.WatchDog;
 import org.thunderdog.challegram.data.TD;
+import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.util.StringList;
@@ -636,6 +637,10 @@ public class TdlibFilesManager implements GlobalConnectionListener {
   }
 
   public void removeCloudReference (TdApi.File file, FileUpdateListener source) {
+    removeCloudReference(file, source, true);
+  }
+
+  public void removeCloudReference (TdApi.File file, FileUpdateListener source, boolean allowCancel) {
     synchronized (activeDownloadReferences) {
       int index = activeDownloadReferences.indexOfKey(file.id);
       if (index < 0) {
@@ -651,7 +656,7 @@ public class TdlibFilesManager implements GlobalConnectionListener {
       if (operation.isEmpty()) {
         synchronized (this) {
           activeDownloadReferences.removeAt(index);
-          if (operation.cancelOnRemoval) {
+          if (operation.cancelOnRemoval && allowCancel) {
             if (BuildConfig.DEBUG) {
               Log.w("downloadFile#%d cancel", file.id);
             }
@@ -660,6 +665,52 @@ public class TdlibFilesManager implements GlobalConnectionListener {
         }
       }
     }
+  }
+
+  // Video start preloading
+
+  public static final int PRIORITY_VIDEO_START_PRELOAD = 1;
+  private static final long VIDEO_START_PRELOAD_SIZE = ByteUnit.MB.toBytes(1);
+  private final HashSet<Integer> preloadedVideoStarts = new HashSet<>();
+
+  /**
+   * Downloads the first part of a video shown in a chat (Wi-Fi only, lowest priority),
+   * so that playback starts almost instantly when the user opens it.
+   */
+  public void preloadVideoStart (@Nullable TdApi.File file) {
+    if (file == null || file.id <= 0 || Config.DEBUG_DISABLE_DOWNLOAD) {
+      return;
+    }
+    if (Settings.instance().getNewSetting(Settings.SETTING_FLAG_NO_VIDEO_START_PRELOAD) || !tdlib.context().watchDog().isWifi()) {
+      return;
+    }
+    if (!file.local.canBeDownloaded || file.local.isDownloadingActive || file.local.isDownloadingCompleted || file.local.downloadedPrefixSize > 0) {
+      return;
+    }
+    synchronized (this) {
+      if (pendingOperations.indexOfKey(file.id) >= 0 || manuallyCancelledFiles.contains(file.id) || !preloadedVideoStarts.add(file.id)) {
+        return;
+      }
+    }
+    final int fileId = file.id;
+    final TdApi.File trackedFile = Td.copyOf(file);
+    final AtomicBoolean released = new AtomicBoolean();
+    final FileUpdateListener[] listenerRef = new FileUpdateListener[1];
+    listenerRef[0] = update -> {
+      TdApi.File updatedFile = update.file;
+      boolean done = updatedFile.local.isDownloadingCompleted ||
+        (updatedFile.local.downloadOffset == 0 && updatedFile.local.downloadedPrefixSize >= VIDEO_START_PRELOAD_SIZE) ||
+        !updatedFile.local.canBeDownloaded;
+      if (done && !released.getAndSet(true)) {
+        UI.post(() -> {
+          tdlib.listeners().removeFileListener(fileId, listenerRef[0]);
+          // Never cancel a download the user (or auto-download) has started in the meantime
+          removeCloudReference(updatedFile, listenerRef[0], !hasPendingOperation(fileId));
+        });
+      }
+    };
+    tdlib.listeners().addFileListener(fileId, listenerRef[0]);
+    addCloudReference(trackedFile, PRIORITY_VIDEO_START_PRELOAD, 0, VIDEO_START_PRELOAD_SIZE, listenerRef[0], false);
   }
 
   // Automatic media download

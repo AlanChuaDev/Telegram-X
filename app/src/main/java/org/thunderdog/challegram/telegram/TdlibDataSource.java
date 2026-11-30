@@ -433,7 +433,7 @@ public final class TdlibDataSource extends BaseDataSource {
     }
   }
 
-  private static final long PRELOAD_SECONDS = 30;
+  private static final long PRELOAD_SECONDS = 60;
 
   private boolean isLimitGrowing (long downloadLimit) {
     if (lastRequestedLimit == -1) {

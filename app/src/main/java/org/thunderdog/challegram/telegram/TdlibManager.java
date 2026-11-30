@@ -427,6 +427,14 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
   @UiThread
   public void onUiStateChanged (int newState) {
     boolean hasUi = newState != UI.State.DESTROYED && newState != UI.State.UNKNOWN;
+    if (this.hasUi && newState == UI.State.DESTROYED) {
+      // App was closed: drop cached videos and streaming buffers
+      for (TdlibAccount account : accounts) {
+        if (account.hasTdlib(true)) {
+          account.tdlib().clearVideoCacheIfNeeded();
+        }
+      }
+    }
     if (this.hasUi != hasUi) {
       this.hasUi = hasUi;
       for (TdlibAccount account : accounts) {
